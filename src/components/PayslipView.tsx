@@ -121,6 +121,7 @@ interface PayslipSheetProps {
   serial: string;
   issueDate: string;
   directorate: string;
+  madePlace: string;
   institution: string;
   periodLine: React.ReactNode;
   infoItems: { label: string; value: React.ReactNode }[];
@@ -138,6 +139,7 @@ const PayslipSheet: React.FC<PayslipSheetProps> = ({
   serial,
   issueDate,
   directorate,
+  madePlace,
   institution,
   periodLine,
   infoItems,
@@ -286,7 +288,7 @@ const PayslipSheet: React.FC<PayslipSheetProps> = ({
 
       {/* حرر بـ والتاريخ — أسفل اليسار */}
       <div className="text-left text-[10px] text-gray-800 mb-1 px-1">
-        <strong>حرر بـ:</strong> {directorate}
+        <strong>حرر بـ:</strong> {madePlace}
         {' '}•{' '}
         <strong>بتاريخ:</strong> <span className="font-mono">{issueDate}</span>
       </div>
@@ -391,6 +393,7 @@ interface MergedSheetProps {
   serial: string;
   issueDate: string;
   directorate: string;
+  madePlace: string;
   institution: string;
   monthLabel: string;
   year: number;
@@ -408,6 +411,7 @@ const MergedPayslipSheet: React.FC<MergedSheetProps> = ({
   serial,
   issueDate,
   directorate,
+  madePlace,
   institution,
   monthLabel,
   year,
@@ -507,7 +511,7 @@ const MergedPayslipSheet: React.FC<MergedSheetProps> = ({
 
       {/* حرر بـ والتاريخ — أسفل اليسار */}
       <div className="text-left text-[10px] text-gray-800 mb-1 px-1">
-        <strong>حرر بـ:</strong> {directorate}
+        <strong>حرر بـ:</strong> {madePlace}
         {' '}•{' '}
         <strong>بتاريخ:</strong> <span className="font-mono">{issueDate}</span>
       </div>
@@ -1155,6 +1159,7 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
               serial={serial}
               issueDate={issueDate}
               directorate={settings.wilaya || 'باتنة'}
+              madePlace={settings.municipality || 'وادي الماء'}
               institution={settings.institution || 'المؤسسة التعليمية'}
               monthLabel={`${MONTHS_AR[month]} ${year}`}
               year={year}
@@ -1178,6 +1183,7 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
               serial={serial}
               issueDate={issueDate}
               directorate={settings.wilaya || 'باتنة'}
+              madePlace={settings.municipality || 'وادي الماء'}
               institution={settings.institution || 'المؤسسة التعليمية'}
               periodLine={
                 <>شهر : <span className="text-black text-base font-extrabold">{MONTHS_AR[month]} {year}</span></>
@@ -1202,6 +1208,7 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
               serial={serial}
               issueDate={issueDate}
               directorate={settings.wilaya || 'باتنة'}
+              madePlace={settings.municipality || 'وادي الماء'}
               institution={settings.institution || 'المؤسسة التعليمية'}
               periodLine={
                 <>السنة المالية : <span className="text-black text-base font-extrabold">{year}</span> <span className="text-xs text-gray-800">(جانفي — ديسمبر، 12 شهراً)</span></>
@@ -1225,6 +1232,7 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
               serial={serial}
               issueDate={issueDate}
               directorate={settings.wilaya || 'باتنة'}
+              madePlace={settings.municipality || 'وادي الماء'}
               institution={settings.institution || 'المؤسسة التعليمية'}
               periodLine={
                 <>الفترة المجمعة : <span className="text-black text-base font-extrabold">من {MONTHS_AR[clampedStart]} إلى {MONTHS_AR[periodEnd]} {year}</span> <span className="text-xs text-gray-800">({periodCount} أشهر متصلة)</span></>

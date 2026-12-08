@@ -63,7 +63,7 @@ const storeRemove = (key: string): void => {
 export const DEFAULT_SETTINGS: Settings = {
   institution: 'ثانوية الشهيد محمد العربي التبسي',
   wilaya: 'باتنة',
-  municipality: 'باتنة',
+  municipality: 'وادي الماء',
   cnasAgency: 'وكالة باتنة',
   cnasNum: '05/1234567',
   paymentCenter: 'مركز باتنة وسط',

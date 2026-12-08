@@ -63,7 +63,7 @@ function buildAuto(emp: Employee | undefined, settings: Settings): DrtForm {
     resumeDate: emp?.resumeDate || '',
     // خانة «لم يستأنف عمله إلى يومنا هذا» الصريحة أولاً، ثم الاستدلال القديم (تاريخ استئناف موجود)
     mode: emp?.notResumed ? 'notResumed' : (emp?.resumeDate ? 'resumed' : 'notResumed'),
-    madePlace: settings.wilaya || 'باتنة',
+    madePlace: settings.municipality || 'وادي الماء',
     madeDate: today,
     socialNature: settings.socialNature || settings.institution || '',
     signatory: settings.signatory || settings.director || ''

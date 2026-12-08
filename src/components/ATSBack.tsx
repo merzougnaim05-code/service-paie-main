@@ -390,7 +390,7 @@ export const ATSBack: React.FC<ATSBackProps> = ({
             suppressContentEditableWarning
             data-field="fait_a"
           >
-            {settings.wilaya || 'باتنة'}
+            {settings.municipality || 'وادي الماء'}
           </span>
           <span className="fr blue">le :</span>
           <span className="db3 font-mono font-bold" data-date="fait_le">

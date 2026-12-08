@@ -124,7 +124,7 @@ function buildAutoForm(emp: Employee | undefined, settings: Settings): AnnexForm
     birthDate: emp?.birthDate || '',
     address: emp?.address || '',
     afStopFrom: endDate,
-    madePlace: settings.wilaya || 'باتنة',
+    madePlace: settings.municipality || 'وادي الماء',
     madeDate: today,
     civilite: 'Mr',
     birthPlace: emp?.birthPlace || '',
@@ -250,7 +250,7 @@ const MunatecDoc: React.FC<{ form: AnnexForm }> = ({ form }) => (
       </div>
     </div>
     <div className="ln" style={{ marginTop: '26mm', fontSize: '13pt', maxWidth: '90mm', justifyContent: 'flex-end' }}>
-      <span style={{ whiteSpace: 'nowrap' }}>باتنة في :</span>
+      <span style={{ whiteSpace: 'nowrap' }}>{form.madePlace || 'وادي الماء'} في :</span>
       <span className="dots" contentEditable suppressContentEditableWarning>{form.dateInBatna}</span>
     </div>
     <div style={{ marginTop: '18mm', display: 'flex', justifyContent: 'flex-end', fontSize: '12pt', fontWeight: 700 }}>
@@ -653,7 +653,7 @@ export const CnrAnnexDocs: React.FC<CnrAnnexDocsProps> = ({
                 <div><label className={labelCls}>من</label><input value={form.periodFrom} onChange={e => set('periodFrom', e.target.value)} className={inputCls} placeholder="مثال: 2008/09/01" /></div>
                 <div><label className={labelCls}>إلى</label><input value={form.periodTo} onChange={e => set('periodTo', e.target.value)} className={inputCls} placeholder="مثال: 2026/08/31" /></div>
               </div>
-              <div><label className={labelCls}>باتنة في</label><input value={form.dateInBatna} onChange={e => set('dateInBatna', e.target.value)} className={inputCls} /></div>
+              <div><label className={labelCls}>المكان في</label><input value={form.dateInBatna} onChange={e => set('dateInBatna', e.target.value)} className={inputCls} /></div>
             </div>
           )}
           {docType === 'af-stop' && (

@@ -99,6 +99,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-[#1e293b] mb-1.5">
+                  البلدية (مكان إصدار الوثائق — «حرر بـ»)
+                </label>
+                <input
+                  type="text"
+                  value={formData.municipality}
+                  onChange={e => handleChange('municipality', e.target.value)}
+                  className="w-full bg-white border border-[#cbd5e1] rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:border-[#047857]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#1e293b] mb-1.5">
                   وكالة الضمان الاجتماعي (CNAS)
                 </label>
                 <input
