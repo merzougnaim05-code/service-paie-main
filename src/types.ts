@@ -252,10 +252,23 @@ export interface PayslipResult {
   auresAllowance: number;
   cnasBase: number;
   cnasDeduction: number;
+  /** ضمان الراتب المعروض؛ salaryCnasDeduction + perfBonusCnasDeduction = cnasDeduction تماماً */
+  salaryCnasDeduction: number;
+  /** ضمان المردودية المعروض، ويحمل بقية تقريب المجموع عند وجودها */
+  perfBonusCnasDeduction: number;
   mutDeduction: number;
+  /** قاعدة IRG المعروضة: مجموع قاعدتي الراتب والمردودية بعد الضمان، إلى العشرة الأدنى */
   irgBase: number;
+  /** قاعدة سلم IRG الداخلية للراتب دون المردودية وبعد ضمان الراتب فقط */
+  salaryIrgBase: number;
+  /** المردودية بعد ضمانها الخاص، وهي قاعدة نسبتها 10% */
+  perfBonusIrgBase: number;
+  /** ضريبة الراتب المعروضة؛ salaryIrgTax + perfBonusTax = irgTax تماماً */
+  salaryIrgTax: number;
+  /** اقتطاع IRG النهائي الوحيد، شاملاً ضريبة المردودية ومقرباً مرة واحدة */
   irgTax: number;
   perfBonusTotal: number;
+  /** ضريبة المردودية المعروضة داخل irgTax، وتحمل بقية التقريب؛ ليست اقتطاعاً إضافياً */
   perfBonusTax: number;
   net: number;
   allAllowances: Allowance[];

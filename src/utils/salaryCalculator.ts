@@ -515,13 +515,18 @@ export function computePayslip(emp: Employee, month: number, year: number, setti
   let cnasAllow = 0;
   let irgAllow = 0;
   let perfBonusTotal = 0;
+  let perfBonusCnasBase = 0;
 
   allAllowances.forEach(a => {
     const amt = a.amount || 0;
     allowTotal += amt;
     if (a.cnas) cnasAllow += amt;
-    if (a.irg) irgAllow += amt;
-    if (a.perfBonus) perfBonusTotal += amt;
+    // المردودية لا تدخل أبداً في سلم ضريبة الراتب؛ تُفرض عليها 10% منفصلة بعد ضمانها.
+    if (a.irg && !a.perfBonus) irgAllow += amt;
+    if (a.perfBonus) {
+      perfBonusTotal += amt;
+      if (a.cnas) perfBonusCnasBase += amt;
+    }
   });
 
   const nChild10Capped = Math.min(emp.children10 || 0, 3);
@@ -541,16 +546,38 @@ export function computePayslip(emp: Employee, month: number, year: number, setti
   const cnasRate = (settings.cnasRate ?? 9) / 100;
   const cnasDeduction = Math.round(cnasBase * cnasRate * 100) / 100;
 
+  // فصل ضمان المردودية عن ضمان الراتب، مثل الكشف المرجعي تماماً.
+  // تبقى أعلام cnas/irg محترمة: الأوراس والامتياز مثلاً خارج قاعدة IRG،
+  // لكن ضمان الراتب المطروح منها يشمل ضمان العناصر الخاضعة للضمان دون المردودية.
+  // الفروق اليدوية تبقى بمعاملتها السابقة: في الإجمالي وقاعدة الضمان، لا في عناصر IRG.
+  const salaryCnasBase = cnasBase - perfBonusCnasBase;
+  const salaryCnasDeductionRaw = salaryCnasBase * cnasRate;
+  const perfBonusCnasDeductionRaw = perfBonusCnasBase * cnasRate;
+
   const mutRate = emp.mutuelle ? ((settings.mutuelleRate ?? 1) / 100) : 0;
-  // التعاضدية: 1% من الأجر الخاضع للاشتراك في حدود 1000 دج شهرياً
+  // قاعدة دائمة: التعاضدية دائماً دون المردودية، في حدود 1000 دج شهرياً.
   const MUTUELLE_CAP = 1000;
-  const mutDeduction = Math.min(Math.round(cnasBase * mutRate * 100) / 100, MUTUELLE_CAP);
+  const mutDeduction = Math.min(Math.round(salaryCnasBase * mutRate * 100) / 100, MUTUELLE_CAP);
 
-  const irgBase = Math.max(0, Math.round((basic + seniority + irgAllow - cnasDeduction) * 100) / 100);
-  const irgTax = Math.round(computeIRGForYear(irgBase, year) * 100) / 100;
-
-  const perfBonusTax = Math.round(perfBonusTotal * 0.10 * 100) / 100;
-  const net = Math.round((gross - cnasDeduction - mutDeduction - irgTax - perfBonusTax) * 100) / 100;
+  const salaryIrgBase = Math.max(0, basic + seniority + irgAllow - salaryCnasDeductionRaw);
+  const perfBonusIrgBase = Math.max(0, perfBonusTotal - perfBonusCnasDeductionRaw);
+  // القاعدة المعروضة في الطليحة: مجموع القاعدتين بعد الضمان، مقرباً إلى العشرة الأدنى.
+  // الحساب نفسه يبقى منفصلاً: سلم IRG للراتب + 10% للمردودية بعد ضمانها.
+  const irgBase = Math.floor((salaryIrgBase + perfBonusIrgBase) / 10) * 10;
+  const salaryIrgTaxRaw = computeIRGForYear(salaryIrgBase, year);
+  const perfBonusTaxRaw = perfBonusIrgBase * 0.10;
+  // irgTax هو اقتطاع IRG النهائي الوحيد، مقرباً مرة واحدة من المكوّنين الخامين.
+  const irgTax = Math.round((salaryIrgTaxRaw + perfBonusTaxRaw) * 100) / 100;
+  // تخصيص ثابت لفرق التقريب في الضمان والضريبة معاً: يُقرَّب مكوّن الراتب
+  // تقريباً عادياً، ومكوّن المردودية هو البقية (المجموع النهائي - الراتب).
+  // هكذا تجمع السطور المرئية تماماً إلى مجاميع المرجع، بدل نقص سنتيم عند
+  // تقريب كل مكوّن وحده. دون مردودية يكون مكوّن الراتب هو المجموع نفسه.
+  const roundMoney = (n: number) => Math.round(n * 100) / 100;
+  const salaryCnasDeduction = perfBonusTotal > 0 ? roundMoney(salaryCnasDeductionRaw) : cnasDeduction;
+  const perfBonusCnasDeduction = roundMoney(cnasDeduction - salaryCnasDeduction);
+  const salaryIrgTax = perfBonusTotal > 0 ? roundMoney(salaryIrgTaxRaw) : irgTax;
+  const perfBonusTax = roundMoney(irgTax - salaryIrgTax);
+  const net = Math.round((gross - cnasDeduction - mutDeduction - irgTax) * 100) / 100;
 
   const gridLabel = getGrilleLabelForYear(year);
 
@@ -568,8 +595,13 @@ export function computePayslip(emp: Employee, month: number, year: number, setti
     auresAllowance: aures,
     cnasBase,
     cnasDeduction,
+    salaryCnasDeduction,
+    perfBonusCnasDeduction,
     mutDeduction,
     irgBase,
+    salaryIrgBase,
+    perfBonusIrgBase,
+    salaryIrgTax,
     irgTax,
     perfBonusTotal,
     perfBonusTax,

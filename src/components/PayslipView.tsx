@@ -71,7 +71,7 @@ function buildAggregate(emp: Employee, startMonth: number, count: number, year: 
   const results = Array.from({ length: count }, (_, i) => computePayslip(emp, startMonth + i, year, settings));
   const agg = new Map<string, number>();
   results.forEach(r => {
-    r.allAllowances.filter(a => a.amount > 0).forEach(a => {
+    r.allAllowances.filter(a => a.amount !== 0 && !a.perfBonus).forEach(a => {
       const key = a.name.replace(/\s*\([^)]*\)\s*$/, '');
       agg.set(key, (agg.get(key) || 0) + a.amount);
     });
@@ -85,7 +85,12 @@ function buildAggregate(emp: Employee, startMonth: number, count: number, year: 
     gross: sum(r => r.gross),
     perfBonusTotal: sum(r => r.perfBonusTotal),
     perfBonusTax: sum(r => r.perfBonusTax),
+    salaryIrgTax: sum(r => r.salaryIrgTax),
     cnasDeduction: sum(r => r.cnasDeduction),
+    salaryCnasDeduction: sum(r => r.salaryCnasDeduction),
+    perfBonusCnasDeduction: sum(r => r.perfBonusCnasDeduction),
+    incomeDifference: sum(r => r.incomeDifference),
+    experienceDifference: sum(r => r.experienceDifference),
     mutDeduction: sum(r => r.mutDeduction),
     irgTax: sum(r => r.irgTax),
     net: sum(r => r.net),
@@ -104,6 +109,59 @@ interface SheetRow {
   name: string;
   detail: string;
   amount: number;
+  kind?: 'row' | 'heading' | 'subtotal';
+}
+
+const roundMoney = (n: number) => Math.round(n * 100) / 100;
+
+/** الراتب دون المردودية ومجموعه، ثم المردودية الخام وحدها؛ المجموع الكلي في أسفل الجدول. */
+function earningsWithPerf(rows: SheetRow[], gross: number, perfBonusTotal: number, perfDetail: string): SheetRow[] {
+  if (!(perfBonusTotal > 0)) return rows;
+  return [
+    ...rows,
+    { name: 'مجموع عناصر الراتب دون المردودية', detail: '', amount: roundMoney(gross - perfBonusTotal), kind: 'subtotal' },
+    { name: 'علاوة المردودية الخام', detail: perfDetail, amount: perfBonusTotal }
+  ];
+}
+
+interface DeductionParts {
+  perfBonusTotal: number;
+  cnasDeduction: number;
+  salaryCnasDeduction: number;
+  perfBonusCnasDeduction: number;
+  irgTax: number;
+  salaryIrgTax: number;
+  perfBonusTax: number;
+  mutDeduction: number;
+}
+
+/**
+ * اقتطاعات الراتب وحدها ثم اقتطاعات المردودية وحدها.
+ * المكوّنات آتية من الحساب المركزي، حيث تحمل المردودية بقية تقريب
+ * الضمان والضريبة، فتجمع كل السطور المرئية إلى المجموع النهائي تماماً.
+ */
+function deductionRows(parts: DeductionParts, cnasRate: number, mutuelleDetail: string): SheetRow[] {
+  const mut: SheetRow[] = parts.mutDeduction > 0
+    ? [{ name: 'اقتطاع التعاضدية', detail: mutuelleDetail, amount: parts.mutDeduction }]
+    : [];
+  if (!(parts.perfBonusTotal > 0)) {
+    return [
+      { name: 'اقتطاع الضمان الاجتماعي (CNAS)', detail: `${fmt(cnasRate)}% من الأجر الخاضع`, amount: parts.cnasDeduction },
+      { name: 'اقتطاع الضريبة على الدخل (IRG)', detail: 'سلم الضريبة الساري في سنة الكشف', amount: parts.irgTax },
+      ...mut
+    ];
+  }
+  return [
+    { name: 'اقتطاعات الراتب', detail: '', amount: 0, kind: 'heading' },
+    { name: 'ضمان الراتب (CNAS)', detail: `${fmt(cnasRate)}% دون المردودية`, amount: parts.salaryCnasDeduction },
+    { name: 'ضريبة الراتب (IRG)', detail: 'سلم الضريبة الساري في سنة الكشف', amount: parts.salaryIrgTax },
+    ...mut,
+    { name: 'مجموع اقتطاعات الراتب', detail: '', amount: roundMoney(parts.salaryCnasDeduction + parts.salaryIrgTax + parts.mutDeduction), kind: 'subtotal' },
+    { name: 'اقتطاعات المردودية', detail: '', amount: 0, kind: 'heading' },
+    { name: 'ضمان المردودية (CNAS)', detail: `${fmt(cnasRate)}% من المردودية الخام`, amount: parts.perfBonusCnasDeduction },
+    { name: 'ضريبة المردودية (IRG)', detail: '10% بعد ضمانها', amount: parts.perfBonusTax },
+    { name: 'مجموع اقتطاعات المردودية', detail: '', amount: roundMoney(parts.perfBonusCnasDeduction + parts.perfBonusTax), kind: 'subtotal' }
+  ];
 }
 
 interface SheetSection {
@@ -111,7 +169,6 @@ interface SheetSection {
   rows: SheetRow[];
   subtotalLabel: string;
   subtotalAmount: number;
-  extraRows?: { label: string; amount: number }[];
   amountHeader?: string;
 }
 
@@ -168,7 +225,7 @@ const PayslipSheet: React.FC<PayslipSheetProps> = ({
         </h3>
 
         {specimen && (
-          <div className="inline-block px-3 py-0.5 border-2 border-dashed border-black text-black text-[10px] font-bold rounded mb-1">
+          <div className="inline-block px-3 py-0.5 border-2 border-solid border-black text-black text-[10px] font-bold rounded mb-1">
             نموذج — غير معتمد للمعاملات الإدارية
           </div>
         )}
@@ -197,14 +254,14 @@ const PayslipSheet: React.FC<PayslipSheetProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-center">
           {infoItems.map((it, i) => (
-            <div key={i} className="border-b border-dotted border-black pb-0.5">
+            <div key={i} className="border-b border-black pb-0.5">
               <span className="font-bold text-gray-700">{it.label}:</span>{' '}
               <span className="font-black text-gray-950">{it.value}</span>
             </div>
           ))}
         </div>
 
-        <div className="text-center text-[9.5px] sm:text-[10.5px] text-gray-700 mt-1.5 border-t border-dotted border-black pt-1">
+        <div className="text-center text-[9.5px] sm:text-[10.5px] text-gray-700 mt-1.5 border-t border-black pt-1">
           {gridLine}
         </div>
       </div>
@@ -222,11 +279,14 @@ const PayslipSheet: React.FC<PayslipSheetProps> = ({
               <th className="p-1 text-center w-[23%] font-mono">{allowances.amountHeader || 'المبلغ (دج)'}</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-dotted divide-black">
-            {allowances.rows.map((r, i) => (
-              <tr key={i}>
+          <tbody className="divide-y divide-black">
+            {allowances.rows.map((r, i) => r.kind === 'heading' ? (
+              <tr key={i} data-row-kind="heading" className="border-y border-black font-black">
+                <td colSpan={3} className="p-1 text-center">{r.name}</td>
+              </tr>
+            ) : (
+              <tr key={i} data-row-kind={r.kind || 'row'} className={r.kind === 'subtotal' ? 'border-t border-black font-black' : ''}>
                 <td className="p-1 font-bold text-right flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-black shrink-0" />
                   <span>{r.name}</span>
                 </td>
                 <td className="p-1 text-center text-gray-800">{r.detail}</td>
@@ -237,12 +297,6 @@ const PayslipSheet: React.FC<PayslipSheetProps> = ({
               <td colSpan={2} className="p-1.5 text-center text-gray-900">{allowances.subtotalLabel}</td>
               <td className="p-1.5 text-center font-mono font-black text-[12px]">{fmt(allowances.subtotalAmount)}</td>
             </tr>
-            {allowances.extraRows?.map((r, i) => (
-              <tr key={`x${i}`} className="font-bold">
-                <td colSpan={2} className="p-1 text-center">{r.label}</td>
-                <td className="p-1 text-center font-mono">{fmt(r.amount)}</td>
-              </tr>
-            ))}
           </tbody>
         </table>
       </div>
@@ -253,11 +307,14 @@ const PayslipSheet: React.FC<PayslipSheetProps> = ({
           {deductions.title}
         </div>
         <table className="w-full border-collapse text-[11px] border-2 border-black">
-          <tbody className="divide-y divide-dotted divide-black">
-            {deductions.rows.map((r, i) => (
-              <tr key={i}>
+          <tbody className="divide-y divide-black">
+            {deductions.rows.map((r, i) => r.kind === 'heading' ? (
+              <tr key={i} data-row-kind="heading" className="border-y border-black font-black">
+                <td colSpan={3} className="p-1 text-center">{r.name}</td>
+              </tr>
+            ) : (
+              <tr key={i} data-row-kind={r.kind || 'row'} className={r.kind === 'subtotal' ? 'border-t border-black font-black' : ''}>
                 <td className="p-1 font-semibold text-right w-[45%] flex items-center gap-1.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-black shrink-0" />
                   <span>{r.name}</span>
                 </td>
                 <td className="p-1 text-center text-gray-800 w-[32%]">{r.detail}</td>
@@ -289,12 +346,12 @@ const PayslipSheet: React.FC<PayslipSheetProps> = ({
       {/* حرر بـ والتاريخ — أسفل اليسار */}
       <div className="text-left text-[10px] text-gray-800 mb-1 px-1">
         <strong>حرر بـ:</strong> {madePlace}
-        {' '}•{' '}
+        {' '}—{' '}
         <strong>بتاريخ:</strong> <span className="font-mono">{issueDate}</span>
       </div>
 
       {/* Footer with barcode and signature */}
-      <div className="flex justify-between items-center pt-2 border-t border-dotted border-black text-[10px] text-center">
+      <div className="flex justify-between items-center pt-2 border-t border-black text-[10px] text-center">
         <div className="flex-1 text-center">
           <div className="font-bold text-gray-800">إمضاء وختم المقتصد</div>
           <div className="h-8 mt-0.5" />
@@ -327,6 +384,7 @@ interface MergedTableRow {
   detail: string;
   monthly: number;
   annual: number;
+  kind?: 'row' | 'heading' | 'subtotal';
 }
 
 interface MergedTableData {
@@ -335,7 +393,6 @@ interface MergedTableData {
   subtotalLabel: string;
   subtotalMonthly: number;
   subtotalAnnual: number;
-  extraRows?: { label: string; monthly: number; annual: number }[];
 }
 
 const MergedTable: React.FC<MergedTableData> = ({
@@ -343,8 +400,7 @@ const MergedTable: React.FC<MergedTableData> = ({
   rows,
   subtotalLabel,
   subtotalMonthly,
-  subtotalAnnual,
-  extraRows
+  subtotalAnnual
 }) => (
   <div className="mb-2.5">
     <div className="payslip-bar bg-black text-white text-center py-1 font-bold text-[11px]">{title}</div>
@@ -357,12 +413,15 @@ const MergedTable: React.FC<MergedTableData> = ({
           <th className="p-1 text-center w-[20%] font-mono">السنوي (دج)</th>
         </tr>
       </thead>
-      <tbody className="divide-y divide-dotted divide-black">
-        {rows.map((r, i) => (
-          <tr key={i}>
+      <tbody className="divide-y divide-black">
+        {rows.map((r, i) => r.kind === 'heading' ? (
+          <tr key={i} data-row-kind="heading" className="border-y border-black font-black">
+            <td colSpan={4} className="p-1 text-center">{r.name}</td>
+          </tr>
+        ) : (
+          <tr key={i} data-row-kind={r.kind || 'row'} className={r.kind === 'subtotal' ? 'border-t border-black font-black' : ''}>
             <td className="p-1 font-bold text-right">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-black shrink-0" />
                 <span>{r.name}</span>
               </span>
             </td>
@@ -376,13 +435,6 @@ const MergedTable: React.FC<MergedTableData> = ({
           <td className="p-1.5 text-center font-mono font-black text-[11.5px]">{fmt(subtotalMonthly)}</td>
           <td className="p-1.5 text-center font-mono font-black text-[11.5px]">{fmt(subtotalAnnual)}</td>
         </tr>
-        {extraRows?.map((r, i) => (
-          <tr key={`x${i}`} className="font-bold">
-            <td colSpan={2} className="p-1 text-center">{r.label}</td>
-            <td className="p-1 text-center font-mono">{fmt(r.monthly)}</td>
-            <td className="p-1 text-center font-mono">{fmt(r.annual)}</td>
-          </tr>
-        ))}
       </tbody>
     </table>
   </div>
@@ -441,7 +493,7 @@ const MergedPayslipSheet: React.FC<MergedSheetProps> = ({
         </h3>
 
         {specimen && (
-          <div className="inline-block px-3 py-0.5 border-2 border-dashed border-black text-black text-[10px] font-bold rounded mb-1">
+          <div className="inline-block px-3 py-0.5 border-2 border-solid border-black text-black text-[10px] font-bold rounded mb-1">
             نموذج — غير معتمد للمعاملات الإدارية
           </div>
         )}
@@ -472,13 +524,13 @@ const MergedPayslipSheet: React.FC<MergedSheetProps> = ({
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1 text-center">
           {infoItems.map((it, i) => (
-            <div key={i} className="border-b border-dotted border-black pb-0.5">
+            <div key={i} className="border-b border-black pb-0.5">
               <span className="font-bold text-gray-700">{it.label}:</span>{' '}
               <span className="font-black text-gray-950">{it.value}</span>
             </div>
           ))}
         </div>
-        <div className="text-center text-[9px] text-gray-700 mt-1.5 border-t border-dotted border-black pt-1">
+        <div className="text-center text-[9px] text-gray-700 mt-1.5 border-t border-black pt-1">
           {gridLine}
         </div>
       </div>
@@ -512,12 +564,12 @@ const MergedPayslipSheet: React.FC<MergedSheetProps> = ({
       {/* حرر بـ والتاريخ — أسفل اليسار */}
       <div className="text-left text-[10px] text-gray-800 mb-1 px-1">
         <strong>حرر بـ:</strong> {madePlace}
-        {' '}•{' '}
+        {' '}—{' '}
         <strong>بتاريخ:</strong> <span className="font-mono">{issueDate}</span>
       </div>
 
       {/* Footer with barcode and signature — مشترك */}
-      <div className="flex justify-between items-center pt-2 border-t border-dotted border-black text-[10px] text-center">
+      <div className="flex justify-between items-center pt-2 border-t border-black text-[10px] text-center">
         <div className="flex-1 text-center">
           <div className="font-bold text-gray-800">إمضاء وختم المقتصد</div>
           <div className="h-8 mt-0.5" />
@@ -652,11 +704,14 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
 
   const issueDate = new Date().toLocaleDateString('ar-DZ');
   const index = result.g.base + (currentEmployee.echelon > 0 && currentEmployee.echelon <= result.g.ech.length ? result.g.ech[currentEmployee.echelon - 1] : 0);
-  const grossExcludingPerf = Math.max(0, result.gross - result.perfBonusTotal);
-  const totalDeductions = result.cnasDeduction + result.irgTax + result.mutDeduction + result.perfBonusTax;
-
-  const annualGrossExcludingPerf = Math.max(0, annual.gross - annual.perfBonusTotal);
-  const annualTotalDeductions = Math.round((annual.cnasDeduction + annual.mutDeduction + annual.irgTax + annual.perfBonusTax) * 100) / 100;
+  const totalDeductions = Math.round((result.cnasDeduction + result.irgTax + result.mutDeduction) * 100) / 100;
+  const annualTotalDeductions = Math.round((annual.cnasDeduction + annual.mutDeduction + annual.irgTax) * 100) / 100;
+  const mutuelleDetail = `${fmt(settings.mutuelleRate ?? 1)}% دون المردودية، في حدود 1000 دج`;
+  const monthlyPerfDetail = result.allAllowances.find(a => a.perfBonus)?.name.match(/\(([^)]*)\)\s*$/)?.[1] || '';
+  const differenceRows = (income: number, experience: number): SheetRow[] => [
+    ...(income !== 0 ? [{ name: 'فارق الدخل (يدوي)', detail: '', amount: income }] : []),
+    ...(experience !== 0 ? [{ name: 'فارق الخبرة (يدوي)', detail: '', amount: experience }] : [])
+  ];
 
   const monthlyTitle = specimen ? 'كــــشــــف الـــــراتـــــب النموذجي' : 'كــــشــــف الـــــراتـــــب';
   const annualTitle = specimen ? 'كــــشــــف الـــــراتـــــب السنوي النموذجي' : 'كــــشــــف الـــــراتـــــب السنوي';
@@ -685,7 +740,7 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
   const monthlyAllowances: SheetSection = {
     title: 'الـمـنـح والـعـلاوات',
     amountHeader: 'المبلغ (دج)',
-    rows: [
+    rows: earningsWithPerf([
       { name: 'الأجر القاعدي', detail: `${result.g.base} × ${fmt(result.pointVal)}`, amount: result.basic },
       ...(result.seniority > 0
         ? [{
@@ -694,9 +749,9 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
             amount: result.seniority
           }]
         : []),
-      ...result.allAllowances.filter(a => a.amount > 0).map(a => ({
+      ...result.allAllowances.filter(a => a.amount !== 0 && !a.perfBonus).map(a => ({
         name: a.name.replace(/\s*\([^)]*\)\s*$/, ''),
-        detail: a.name.includes('(') ? a.name.match(/\(([^)]+)\)/)?.[1] || '' : '....................',
+        detail: a.name.includes('(') ? a.name.match(/\(([^)]+)\)/)?.[1] || '' : '',
         amount: a.amount
       })),
       ...(result.familyTotal > 0
@@ -705,30 +760,16 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
             detail: `${currentEmployee.children} طفل ${currentEmployee.singleWage ? '+ أجر وحيد' : ''}`.trim(),
             amount: result.familyTotal
           }]
-        : [])
-    ],
-    subtotalLabel: 'الراتب الإجمالي (دون المردودية)',
-    subtotalAmount: grossExcludingPerf,
-    extraRows: result.perfBonusTotal > 0
-      ? [
-          { label: 'علاوة الأداء / المردودية', amount: result.perfBonusTotal },
-          { label: 'صافي المردودية (بعد اقتطاع الضريبة 10%)', amount: result.perfBonusTotal - result.perfBonusTax }
-        ]
-      : undefined
+        : []),
+      ...differenceRows(result.incomeDifference, result.experienceDifference)
+    ], result.gross, result.perfBonusTotal, monthlyPerfDetail),
+    subtotalLabel: 'الراتب الإجمالي',
+    subtotalAmount: result.gross
   };
 
   const monthlyDeductions: SheetSection = {
     title: 'الاقتطاعات القانونية',
-    rows: [
-      { name: 'اقتطاع الضمان الاجتماعي (CNAS)', detail: `${fmt(result.cnasRate)}% من الأجر الخاضع`, amount: result.cnasDeduction },
-      { name: 'اقتطاع الضريبة على الدخل (IRG)', detail: 'سلم الضريبة الساري في سنة الكشف', amount: result.irgTax },
-      ...(result.mutDeduction > 0
-        ? [{ name: 'اقتطاع التعاضدية', detail: '1% من الأجر الخاضع في حدود 1000 دج', amount: result.mutDeduction }]
-        : []),
-      ...(result.perfBonusTax > 0
-        ? [{ name: 'ضريبة علاوة الأداء (10%)', detail: '10% ثابتة', amount: result.perfBonusTax }]
-        : [])
-    ],
+    rows: deductionRows(result, result.cnasRate, mutuelleDetail),
     subtotalLabel: 'إجمالي الاقتطاعات',
     subtotalAmount: totalDeductions
   };
@@ -737,7 +778,7 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
   const annualAllowances: SheetSection = {
     title: 'الـمـنـح والـعـلاوات — مجموع 12 شهراً',
     amountHeader: 'المبلغ السنوي (دج)',
-    rows: [
+    rows: earningsWithPerf([
       { name: 'الأجر القاعدي', detail: `${result.g.base} × ${fmt(result.pointVal)}`, amount: annual.basic },
       ...(annual.seniority > 0
         ? [{
@@ -757,30 +798,16 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
             detail: `${currentEmployee.children} طفل ${currentEmployee.singleWage ? '+ أجر وحيد' : ''}`.trim(),
             amount: annual.familyTotal
           }]
-        : [])
-    ],
-    subtotalLabel: 'الراتب السنوي الإجمالي (دون المردودية)',
-    subtotalAmount: annualGrossExcludingPerf,
-    extraRows: annual.perfBonusTotal > 0
-      ? [
-          { label: 'علاوة الأداء / المردودية السنوية', amount: annual.perfBonusTotal },
-          { label: 'صافي المردودية السنوية (بعد اقتطاع الضريبة 10%)', amount: annual.perfBonusTotal - annual.perfBonusTax }
-        ]
-      : undefined
+        : []),
+      ...differenceRows(annual.incomeDifference, annual.experienceDifference)
+    ], annual.gross, annual.perfBonusTotal, 'مجموع 12 شهراً'),
+    subtotalLabel: 'الراتب السنوي الإجمالي',
+    subtotalAmount: annual.gross
   };
 
   const annualDeductions: SheetSection = {
     title: 'الاقتطاعات القانونية السنوية',
-    rows: [
-      { name: 'اقتطاع الضمان الاجتماعي (CNAS)', detail: `${fmt(result.cnasRate)}% من الأجر الخاضع`, amount: annual.cnasDeduction },
-      { name: 'اقتطاع الضريبة على الدخل (IRG)', detail: 'وفق سلم الضريبة الساري في سنة الكشف', amount: annual.irgTax },
-      ...(annual.mutDeduction > 0
-        ? [{ name: 'اقتطاع التعاضدية', detail: '1% من الأجر الخاضع في حدود 1000 دج', amount: annual.mutDeduction }]
-        : []),
-      ...(annual.perfBonusTax > 0
-        ? [{ name: 'ضريبة علاوة الأداء (10%)', detail: '10% ثابتة', amount: annual.perfBonusTax }]
-        : [])
-    ],
+    rows: deductionRows(annual, result.cnasRate, mutuelleDetail),
     subtotalLabel: 'إجمالي الاقتطاعات السنوية',
     subtotalAmount: annualTotalDeductions
   };
@@ -789,15 +816,14 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
   const periodTitle = specimen
     ? (mode === 'quarterly' ? 'كــــشــــف الـــــراتـــــب الــثلاثــي النموذجي' : 'كــــشــــف الـــــراتـــــب الســداســي النموذجي')
     : (mode === 'quarterly' ? 'كــــشــــف الـــــراتـــــب الــثلاثــي' : 'كــــشــــف الـــــراتـــــب الســداســي');
-  const periodGrossExcludingPerf = periodAgg ? Math.max(0, periodAgg.gross - periodAgg.perfBonusTotal) : 0;
   const periodTotalDeductions = periodAgg
-    ? Math.round((periodAgg.cnasDeduction + periodAgg.mutDeduction + periodAgg.irgTax + periodAgg.perfBonusTax) * 100) / 100
+    ? Math.round((periodAgg.cnasDeduction + periodAgg.mutDeduction + periodAgg.irgTax) * 100) / 100
     : 0;
 
   const periodAllowances: SheetSection = {
     title: `الـمـنـح والـعـلاوات — مجموع ${periodCount} أشهر`,
     amountHeader: 'المبلغ المجمع (دج)',
-    rows: [
+    rows: earningsWithPerf([
       { name: 'الأجر القاعدي', detail: `${result.g.base} × ${fmt(result.pointVal)}`, amount: periodAgg?.basic || 0 },
       ...((periodAgg?.seniority || 0) > 0
         ? [{
@@ -817,36 +843,28 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
             detail: `${currentEmployee.children} طفل ${currentEmployee.singleWage ? '+ أجر وحيد' : ''}`.trim(),
             amount: periodAgg!.familyTotal
           }]
-        : [])
-    ],
-    subtotalLabel: `الراتب المجمع الإجمالي (دون المردودية)`,
-    subtotalAmount: periodGrossExcludingPerf,
-    extraRows: (periodAgg?.perfBonusTotal || 0) > 0
-      ? [
-          { label: 'علاوة الأداء / المردودية', amount: periodAgg!.perfBonusTotal },
-          { label: 'صافي المردودية المجمعة (بعد اقتطاع الضريبة 10%)', amount: periodAgg!.perfBonusTotal - periodAgg!.perfBonusTax }
-        ]
-      : undefined
+        : []),
+      ...differenceRows(periodAgg?.incomeDifference || 0, periodAgg?.experienceDifference || 0)
+    ], periodAgg?.gross || 0, periodAgg?.perfBonusTotal || 0, `مجموع ${periodCount} أشهر`),
+    subtotalLabel: 'الراتب المجمع الإجمالي',
+    subtotalAmount: periodAgg?.gross || 0
   };
 
   const periodDeductions: SheetSection = {
     title: `الاقتطاعات القانونية — مجموع ${periodCount} أشهر`,
-    rows: [
-      { name: 'اقتطاع الضمان الاجتماعي (CNAS)', detail: `${fmt(result.cnasRate)}% من الأجر الخاضع`, amount: periodAgg?.cnasDeduction || 0 },
-      { name: 'اقتطاع الضريبة على الدخل (IRG)', detail: 'وفق سلم الضريبة الساري في سنة الكشف', amount: periodAgg?.irgTax || 0 },
-      ...((periodAgg?.mutDeduction || 0) > 0
-        ? [{ name: 'اقتطاع التعاضدية', detail: '1% من الأجر الخاضع في حدود 1000 دج', amount: periodAgg!.mutDeduction }]
-        : []),
-      ...((periodAgg?.perfBonusTax || 0) > 0
-        ? [{ name: 'ضريبة علاوة الأداء (10%)', detail: '10% ثابتة', amount: periodAgg!.perfBonusTax }]
-        : [])
-    ],
+    rows: periodAgg ? deductionRows(periodAgg, result.cnasRate, mutuelleDetail) : [],
     subtotalLabel: 'إجمالي الاقتطاعات المجمعة',
     subtotalAmount: periodTotalDeductions
   };
 
   /* ===== الجدول الموحد للوثيقة المدمجة: كل بيان سطر واحد بعمودين (شهري / سنوي) ===== */
-  const normName = (s: string) => s.replace(/\s*\([^)]*\)\s*$/, '').trim();
+  // إزالة كل الأقواس الأخيرة حتى يطابق اسم الشهري اسم السنوي المجمّع
+  // (مثال: «علاوة المردودية (العمال المهنيون) (30% …)» سطر واحد لا سطران).
+  const normName = (s: string) => {
+    let out = s.trim();
+    while (/\s*\([^)]*\)\s*$/.test(out)) out = out.replace(/\s*\([^)]*\)\s*$/, '').trim();
+    return out;
+  };
 
   const earnMap = new Map<string, MergedTableRow>();
   const addEarn = (name: string, detail: string, monthlyAmt: number, annualAmt: number) => {
@@ -870,9 +888,9 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
       annual.seniority
     );
   }
-  result.allAllowances.filter(a => a.amount > 0).forEach(a => {
+  result.allAllowances.filter(a => a.amount !== 0 && !a.perfBonus).forEach(a => {
     const m = a.name.match(/\(([^)]+)\)/);
-    addEarn(a.name, m ? m[1] : '....................', a.amount, 0);
+    addEarn(a.name, m ? m[1] : '', a.amount, 0);
   });
   annual.allowanceRows.forEach(al => addEarn(al.name, '', 0, al.amount));
   if (result.familyTotal > 0 || annual.familyTotal > 0) {
@@ -884,35 +902,47 @@ export const PayslipView: React.FC<PayslipViewProps> = ({
     );
   }
 
+  if (result.incomeDifference !== 0 || annual.incomeDifference !== 0) addEarn('فارق الدخل (يدوي)', '', result.incomeDifference, annual.incomeDifference);
+  if (result.experienceDifference !== 0 || annual.experienceDifference !== 0) addEarn('فارق الخبرة (يدوي)', '', result.experienceDifference, annual.experienceDifference);
+  const mergedHasPerf = result.perfBonusTotal > 0 || annual.perfBonusTotal > 0;
+
   const unifiedEarnings: MergedTableData = {
     title: 'الـمـنـح والـعـلاوات والإيرادات',
-    rows: Array.from(earnMap.values()).map(r => ({
-      ...r,
-      monthly: Math.round(r.monthly * 100) / 100,
-      annual: Math.round(r.annual * 100) / 100
-    })),
-    subtotalLabel: 'الراتب الإجمالي (دون المردودية)',
-    subtotalMonthly: grossExcludingPerf,
-    subtotalAnnual: annualGrossExcludingPerf,
-    extraRows:
-      result.perfBonusTotal > 0 || annual.perfBonusTotal > 0
-        ? [
-            { label: 'علاوة الأداء / المردودية', monthly: result.perfBonusTotal, annual: annual.perfBonusTotal },
-            { label: 'صافي المردودية (بعد اقتطاع الضريبة 10%)', monthly: result.perfBonusTotal - result.perfBonusTax, annual: annual.perfBonusTotal - annual.perfBonusTax }
-          ]
-        : undefined
+    rows: [
+      ...Array.from(earnMap.values()).map(r => ({
+        ...r,
+        monthly: roundMoney(r.monthly),
+        annual: roundMoney(r.annual)
+      })),
+      ...(mergedHasPerf ? [
+        { name: 'مجموع عناصر الراتب دون المردودية', detail: '', monthly: roundMoney(result.gross - result.perfBonusTotal), annual: roundMoney(annual.gross - annual.perfBonusTotal), kind: 'subtotal' as const },
+        { name: 'علاوة المردودية الخام', detail: monthlyPerfDetail, monthly: result.perfBonusTotal, annual: annual.perfBonusTotal }
+      ] : [])
+    ],
+    subtotalLabel: 'الراتب الإجمالي',
+    subtotalMonthly: result.gross,
+    subtotalAnnual: annual.gross
   };
 
   const unifiedDeductions: MergedTableData = {
     title: 'الاقتطاعات القانونية',
-    rows: [
+    rows: mergedHasPerf ? [
+      { name: 'اقتطاعات الراتب', detail: '', monthly: 0, annual: 0, kind: 'heading' as const },
+      { name: 'ضمان الراتب (CNAS)', detail: `${fmt(result.cnasRate)}% دون المردودية`, monthly: result.salaryCnasDeduction, annual: annual.salaryCnasDeduction },
+      { name: 'ضريبة الراتب (IRG)', detail: 'سلم الضريبة الساري في سنة الكشف', monthly: result.salaryIrgTax, annual: annual.salaryIrgTax },
+      ...(result.mutDeduction > 0 || annual.mutDeduction > 0
+        ? [{ name: 'اقتطاع التعاضدية', detail: mutuelleDetail, monthly: result.mutDeduction, annual: annual.mutDeduction }]
+        : []),
+      { name: 'مجموع اقتطاعات الراتب', detail: '', monthly: roundMoney(result.salaryCnasDeduction + result.salaryIrgTax + result.mutDeduction), annual: roundMoney(annual.salaryCnasDeduction + annual.salaryIrgTax + annual.mutDeduction), kind: 'subtotal' as const },
+      { name: 'اقتطاعات المردودية', detail: '', monthly: 0, annual: 0, kind: 'heading' as const },
+      { name: 'ضمان المردودية (CNAS)', detail: `${fmt(result.cnasRate)}% من المردودية الخام`, monthly: result.perfBonusCnasDeduction, annual: annual.perfBonusCnasDeduction },
+      { name: 'ضريبة المردودية (IRG)', detail: '10% بعد ضمانها', monthly: result.perfBonusTax, annual: annual.perfBonusTax },
+      { name: 'مجموع اقتطاعات المردودية', detail: '', monthly: roundMoney(result.perfBonusCnasDeduction + result.perfBonusTax), annual: roundMoney(annual.perfBonusCnasDeduction + annual.perfBonusTax), kind: 'subtotal' as const }
+    ] : [
       { name: 'اقتطاع الضمان الاجتماعي (CNAS)', detail: `${fmt(result.cnasRate)}% من الأجر الخاضع`, monthly: result.cnasDeduction, annual: annual.cnasDeduction },
       { name: 'اقتطاع الضريبة على الدخل (IRG)', detail: 'سلم الضريبة الساري في سنة الكشف', monthly: result.irgTax, annual: annual.irgTax },
       ...(result.mutDeduction > 0 || annual.mutDeduction > 0
-        ? [{ name: 'اقتطاع التعاضدية', detail: '1% من الأجر الخاضع في حدود 1000 دج', monthly: result.mutDeduction, annual: annual.mutDeduction }]
-        : []),
-      ...(result.perfBonusTax > 0 || annual.perfBonusTax > 0
-        ? [{ name: 'ضريبة علاوة الأداء (10%)', detail: '10% ثابتة', monthly: result.perfBonusTax, annual: annual.perfBonusTax }]
+        ? [{ name: 'اقتطاع التعاضدية', detail: mutuelleDetail, monthly: result.mutDeduction, annual: annual.mutDeduction }]
         : [])
     ],
     subtotalLabel: 'إجمالي الاقتطاعات',

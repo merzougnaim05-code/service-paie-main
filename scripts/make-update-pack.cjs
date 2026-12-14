@@ -23,12 +23,15 @@ const VERSION = pkg.version;
 function rm(p) { fs.rmSync(p, { recursive: true, force: true }); }
 
 console.log('1/4 بناء الواجهة…');
+execFileSync(process.execPath, [path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '--noEmit'], { stdio: 'inherit', cwd: ROOT });
 execFileSync(process.execPath, [path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), 'build'], { stdio: 'inherit', cwd: ROOT });
 
 console.log('2/4 تجهيز الحزمة…');
 rm(STAGE);
 fs.mkdirSync(path.join(STAGE, 'app'), { recursive: true });
 for (const f of fs.readdirSync(DIST)) {
+  // لا حزم تحديث قديمة متداخلة، ولا بيان تحديث سابق داخل الحزمة الجديدة
+  if (f === 'desktop' || f === 'desktop-update.json') continue;
   fs.cpSync(path.join(DIST, f), path.join(STAGE, 'app', f), { recursive: true });
 }
 // بيان داخل الحزمة: يقرؤه التطبيق عند التثبيت من ملف
@@ -39,10 +42,15 @@ fs.mkdirSync(PUBLIC_DESKTOP, { recursive: true });
 const zipName = `service-paie-app-v${VERSION}.zip`;
 const zipPath = path.join(PUBLIC_DESKTOP, zipName);
 rm(zipPath);
-// tar.exe في ويندوز (System32/bsdtar) يدعم إنشاء zip — نستعمل المسار الكامل
-// لأن tar الخاص بـ Git Bash يعامل "C:\" كمضيف بعيد
-const TAR = process.env.SystemRoot ? path.join(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
-execFileSync(TAR, ['-caf', zipPath.replace(/\\/g, '/'), 'app'], { cwd: STAGE, stdio: 'inherit' });
+// tar.exe في ويندوز (System32/bsdtar) يدعم ZIP؛ أما GNU tar في لينكس فيصنع
+// أرشيف tar متنكراً بامتداد .zip، لذلك نستعمل zip الحقيقي خارج ويندوز.
+if (process.env.SystemRoot) {
+  const TAR = path.join(process.env.SystemRoot, 'System32', 'tar.exe');
+  execFileSync(TAR, ['-caf', zipPath.replace(/\\/g, '/'), 'app'], { cwd: STAGE, stdio: 'inherit' });
+} else {
+  execFileSync('zip', ['-qr', zipPath, 'app'], { cwd: STAGE, stdio: 'inherit' });
+}
+if (fs.readFileSync(zipPath).subarray(0, 2).toString() !== 'PK') throw new Error('حزمة التحديث ليست ZIP حقيقية');
 rm(STAGE);
 
 console.log('4/4 حساب البصمة وكتابة desktop-update.json…');

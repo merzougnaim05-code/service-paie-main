@@ -58,7 +58,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     try {
       const r = computePayslip(emp, currentMonth, currentYear, settings);
       totalGross += r.gross;
-      totalDeductions += r.cnasDeduction + r.mutDeduction + r.irgTax + r.perfBonusTax;
+      totalDeductions += r.cnasDeduction + r.mutDeduction + r.irgTax;
     } catch {
       // ignore individual calculation errors
     }
